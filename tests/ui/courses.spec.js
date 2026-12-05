@@ -82,3 +82,48 @@ test.describe('course details', () => {
     expect(await page.locator('.course-card').count()).toBe(0);
   });
 });
+
+// FreeLessons.vue: lessons flagged `is_free` are shown on the public course
+// page so a visitor can sample the course before paying.
+test.describe('free lessons', () => {
+  test('a course with free lessons shows them before signing up @responsive', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withFreeLessons;
+    test.skip(!detail, 'no course publishes a free lesson on this environment');
+
+    await page.goto(`/course/${detail.id}`);
+    const section = page.locator('.free-lessons');
+    await expect(section).toBeVisible();
+    await expect(section.getByRole('heading', { name: /دروس مجانية/ })).toBeVisible();
+    await expect(section.locator('tbody tr.free-lesson-row')).toHaveCount(detail.lessons.length);
+    await expect(section.getByText(detail.lessons[0].title, { exact: false }).first()).toBeVisible();
+  });
+
+  test('a free lesson with a file offers a link to it', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.details.find((d) =>
+      (d.lessons || []).some((l) => l.explanation_file || l.test_link || l.video_link)
+    );
+    test.skip(!detail, 'no free lesson carries content on this environment');
+
+    await page.goto(`/course/${detail.id}`);
+    const buttons = page.locator('.free-lessons tbody button');
+    expect(await buttons.count()).toBeGreaterThan(0);
+  });
+
+  test('a course without free lessons shows no free-lesson section', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withoutFreeLessons;
+    test.skip(!detail, 'every listed course publishes a free lesson right now');
+
+    await page.goto(`/course/${detail.id}`);
+    await expect(page.locator('.course-card')).toBeVisible();
+    await expect(page.locator('.free-lessons')).toHaveCount(0);
+  });
+
+  test('the free-lesson section renders without console errors', async ({ page, consoleErrors, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withFreeLessons || publicCourseDetails.details[0];
+    test.skip(!detail, 'no course to open');
+
+    await page.goto(`/course/${detail.id}`);
+    await page.waitForLoadState('networkidle');
+    expect(consoleErrors).toEqual([]);
+  });
+});

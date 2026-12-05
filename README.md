@@ -41,7 +41,7 @@ By default a run creates **no data** on the target. The registration-validation 
 tests/setup/auth.setup.js   logs the student in once through the UI and saves the session (.auth/)
 tests/api/                  one spec per backend app: auth, courses, payments, configuration
 tests/ui/                   navigation + landing, courses + pricing, auth forms, contact, student flows
-support/                    env loading, fixtures (api, studentApi, catalog, consoleErrors), session
+support/                    env loading, fixtures (api, studentApi, catalog, publicCourseDetails, consoleErrors), session
 ```
 
 - UI assertions read live data from the API (the `catalog` fixture). Price, offer and slider checks follow whatever staging currently serves, not hard-coded values.

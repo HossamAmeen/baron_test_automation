@@ -34,6 +34,24 @@ const test = base.test.extend({
     });
   },
 
+  /**
+   * Anonymous course detail payloads for the first courses in the catalog.
+   * `lessons` there is the public lesson set: free previews only
+   * (`Lesson.is_free`), since the caller has not paid.
+   */
+  publicCourseDetails: async ({ api, catalog }, use) => {
+    const details = [];
+    for (const course of catalog.courses.slice(0, 10)) {
+      const res = await api.get(`courses/courses/${course.id}/`);
+      if (res.status() === 200) details.push((await res.json()).data);
+    }
+    await use({
+      details,
+      withFreeLessons: details.find((d) => (d.lessons || []).length > 0),
+      withoutFreeLessons: details.find((d) => (d.lessons || []).length === 0),
+    });
+  },
+
   /** Collects page errors and console errors; assert on it at the end of a test. */
   consoleErrors: async ({ page }, use) => {
     const errors = [];
