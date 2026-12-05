@@ -40,8 +40,11 @@ test.describe('course details', () => {
     await page.goto(`/course/${course.id}`);
     await expect(page.locator('.course-title')).toHaveText(course.name);
     await expect(page.locator('.current-price')).toHaveText(`${course.price} ${CURRENCY_NAMES[course.currency]}`);
-    await expect(page.getByText(`${course.hours_count} ساعة`)).toBeVisible();
-    await expect(page.getByText(course.start_date)).toBeVisible();
+    // Scope to the specs block: the lesson outline below repeats the same
+    // date string on any lesson scheduled for the course start date.
+    const specs = page.locator('.course-specifications');
+    await expect(specs.getByText(`${course.hours_count} ساعة`)).toBeVisible();
+    await expect(specs.getByText(course.start_date)).toBeVisible();
   });
 
   test('offer course shows struck-through old price and the discount badge', async ({ page, catalog }) => {
@@ -83,47 +86,96 @@ test.describe('course details', () => {
   });
 });
 
-// FreeLessons.vue: lessons flagged `is_free` are shown on the public course
-// page so a visitor can sample the course before paying.
-test.describe('free lessons', () => {
-  test('a course with free lessons shows them before signing up @responsive', async ({ page, publicCourseDetails }) => {
-    const detail = publicCourseDetails.withFreeLessons;
-    test.skip(!detail, 'no course publishes a free lesson on this environment');
+// CourseLessons.vue: the course page lists every lesson's title. Free
+// previews get their content buttons; the rest show a lock.
+test.describe('course outline', () => {
+  test('the course page lists every lesson title @responsive', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withLessons;
+    test.skip(!detail, 'no course has a lesson on this environment');
 
     await page.goto(`/course/${detail.id}`);
-    const section = page.locator('.free-lessons');
+    const section = page.locator('.course-lessons');
     await expect(section).toBeVisible();
-    await expect(section.getByRole('heading', { name: /دروس مجانية/ })).toBeVisible();
-    await expect(section.locator('tbody tr.free-lesson-row')).toHaveCount(detail.lessons.length);
+    await expect(section.getByRole('heading', { name: /محتوى الدورة/ })).toBeVisible();
+    await expect(section.locator('tbody tr')).toHaveCount(detail.lessons.length);
     await expect(section.getByText(detail.lessons[0].title, { exact: false }).first()).toBeVisible();
   });
 
-  test('a free lesson with a file offers a link to it', async ({ page, publicCourseDetails }) => {
-    const detail = publicCourseDetails.details.find((d) =>
-      (d.lessons || []).some((l) => l.explanation_file || l.test_link || l.video_link)
-    );
-    test.skip(!detail, 'no free lesson carries content on this environment');
+  test('a locked lesson shows its title and a lock, never a content button', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withLockedLessons;
+    test.skip(!detail, 'every lesson is a free preview right now');
 
     await page.goto(`/course/${detail.id}`);
-    const buttons = page.locator('.free-lessons tbody button');
-    expect(await buttons.count()).toBeGreaterThan(0);
+    const lockedRows = page.locator('.course-lessons tbody tr.locked-lesson-row');
+    const lockedCount = detail.lessons.filter((l) => l.is_free !== true).length;
+    await expect(lockedRows).toHaveCount(lockedCount);
+    await expect(lockedRows.first()).toContainText('للمشتركين');
+    expect(await lockedRows.first().locator('button').count(), 'a locked row offers no content button').toBe(0);
   });
 
-  test('a course without free lessons shows no free-lesson section', async ({ page, publicCourseDetails }) => {
-    const detail = publicCourseDetails.withoutFreeLessons;
-    test.skip(!detail, 'every listed course publishes a free lesson right now');
+  test('a free lesson is badged and offers its content', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withFreeLessons;
+    test.skip(!detail, 'no course publishes a free lesson on this environment');
+    const free = detail.lessons.find((l) => l.is_free === true);
+    test.skip(!(free.explanation_file || free.test_link || free.video_link), 'the free lesson carries no content');
+
+    await page.goto(`/course/${detail.id}`);
+    const freeRow = page.locator('.course-lessons tbody tr.free-lesson-row').first();
+    await expect(freeRow).toContainText('مجاني');
+    expect(await freeRow.locator('button').count()).toBeGreaterThan(0);
+  });
+
+  test('a course without lessons shows no outline', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withoutLessons;
+    test.skip(!detail, 'every listed course has lessons right now');
 
     await page.goto(`/course/${detail.id}`);
     await expect(page.locator('.course-card')).toBeVisible();
-    await expect(page.locator('.free-lessons')).toHaveCount(0);
+    await expect(page.locator('.course-lessons')).toHaveCount(0);
   });
 
-  test('the free-lesson section renders without console errors', async ({ page, consoleErrors, publicCourseDetails }) => {
-    const detail = publicCourseDetails.withFreeLessons || publicCourseDetails.details[0];
+  test('the outline renders without console errors', async ({ page, consoleErrors, publicCourseDetails }) => {
+    const detail = publicCourseDetails.withLessons || publicCourseDetails.details[0];
     test.skip(!detail, 'no course to open');
 
     await page.goto(`/course/${detail.id}`);
     await page.waitForLoadState('networkidle');
     expect(consoleErrors).toEqual([]);
+  });
+});
+
+// CourseTeacher.vue: the teacher's photo and bio come from the teacher record.
+test.describe('course teacher', () => {
+  test('the course page shows the teacher name and bio @responsive', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.details.find((d) => d.teacher);
+    test.skip(!detail, 'no course has a teacher on this environment');
+
+    await page.goto(`/course/${detail.id}`);
+    const card = page.locator('.course-teacher');
+    await expect(card).toBeVisible();
+    await expect(card.locator('.course-teacher-name')).toHaveText(detail.teacher.name);
+    if (detail.teacher.bio) {
+      await expect(card.locator('.course-teacher-bio')).toHaveText(detail.teacher.bio);
+    }
+  });
+
+  test("the teacher's photo loads", async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.details.find((d) => d.teacher && d.teacher.image);
+    test.skip(!detail, 'no teacher has uploaded a photo yet');
+
+    await page.goto(`/course/${detail.id}`);
+    const photo = page.locator('.course-teacher-photo');
+    await expect(photo).toBeVisible();
+    const loaded = await photo.evaluate((img) => img.complete && img.naturalWidth > 0);
+    expect(loaded, 'teacher photo is broken').toBe(true);
+  });
+
+  test('a course without a teacher shows no teacher card', async ({ page, publicCourseDetails }) => {
+    const detail = publicCourseDetails.details.find((d) => d.teacher === null);
+    test.skip(!detail, 'every listed course has a teacher right now');
+
+    await page.goto(`/course/${detail.id}`);
+    await expect(page.locator('.course-card')).toBeVisible();
+    await expect(page.locator('.course-teacher')).toHaveCount(0);
   });
 });

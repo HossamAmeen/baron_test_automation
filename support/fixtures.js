@@ -36,8 +36,9 @@ const test = base.test.extend({
 
   /**
    * Anonymous course detail payloads for the first courses in the catalog.
-   * `lessons` there is the public lesson set: free previews only
-   * (`Lesson.is_free`), since the caller has not paid.
+   * `lessons` there is the whole outline — the API sends every lesson's
+   * title and schedule to anyone, and blanks the content links on the ones
+   * the caller may not open (anything not `is_free`, until they pay).
    */
   publicCourseDetails: async ({ api, catalog }, use) => {
     const details = [];
@@ -45,10 +46,16 @@ const test = base.test.extend({
       const res = await api.get(`courses/courses/${course.id}/`);
       if (res.status() === 200) details.push((await res.json()).data);
     }
+    const lessonsOf = (detail) => detail.lessons || [];
+    const hasFree = (detail) => lessonsOf(detail).some((l) => l.is_free === true);
+    const hasLocked = (detail) => lessonsOf(detail).some((l) => l.is_free !== true);
     await use({
       details,
-      withFreeLessons: details.find((d) => (d.lessons || []).length > 0),
-      withoutFreeLessons: details.find((d) => (d.lessons || []).length === 0),
+      withLessons: details.find((d) => lessonsOf(d).length > 0),
+      withoutLessons: details.find((d) => lessonsOf(d).length === 0),
+      withFreeLessons: details.find(hasFree),
+      withLockedLessons: details.find(hasLocked),
+      withMixedLessons: details.find((d) => hasFree(d) && hasLocked(d)),
     });
   },
 

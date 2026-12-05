@@ -86,14 +86,17 @@ test.describe('catalog and pricing', () => {
 });
 
 test.describe('lesson content protection', () => {
-  // Free preview lessons (`Lesson.is_free`) are deliberately public; every
-  // other lesson stays behind the paywall.
-  test('anonymous users only see free lessons in the lesson list', async ({ api }) => {
+  // The course outline is public: every lesson's title and schedule reach
+  // any caller. The content links travel only with `is_free` lessons, or
+  // with every lesson once the caller paid for the course.
+  test('the flat lesson index is not public', async ({ api }) => {
     const res = await api.get('courses/lessons/');
-    if (res.status() !== 200) return; // 401/403/404 are all acceptable
-    const { data: results = [] } = await res.json();
-    const paid = results.filter((l) => l.is_free !== true);
-    expect(paid.map((l) => l.id), 'paid lessons listed to anonymous users').toEqual([]);
+    expect([401, 403, 404], 'courses/lessons/ must not serve anonymous callers').toContain(res.status());
+  });
+
+  test('a student cannot reach the flat lesson index either', async ({ studentApi }) => {
+    const res = await studentApi.get('courses/lessons/');
+    expect([401, 403, 404], 'courses/lessons/ is staff-only').toContain(res.status());
   });
 
   test('anonymous course detail only exposes free lesson content', async ({ api, catalog }) => {
@@ -107,53 +110,90 @@ test.describe('lesson content protection', () => {
   });
 });
 
-test.describe('free lessons', () => {
-  test('every lesson in the public list carries is_free: true', async ({ api }) => {
-    const res = await api.get('courses/lessons/');
-    if (res.status() !== 200) return;
-    const { data: results = [] } = await res.json();
-    for (const lesson of results) {
-      expect(lesson.is_free, `lesson ${lesson.id} is_free`).toBe(true);
-    }
-  });
-
-  test('course detail reports is_free on every lesson it returns', async ({ publicCourseDetails }) => {
-    const detail = publicCourseDetails.withFreeLessons;
-    test.skip(!detail, 'no course publishes a free lesson on this environment');
+test.describe('the course outline', () => {
+  test('every lesson carries its title, schedule and is_free flag', async ({ publicCourseDetails }) => {
+    const detail = publicCourseDetails.withLessons;
+    test.skip(!detail, 'no course has a lesson on this environment');
     for (const lesson of detail.lessons) {
       expect(typeof lesson.is_free, `lesson ${lesson.id} is_free type`).toBe('boolean');
-      expect(lesson.is_free, `lesson ${lesson.id} reached an anonymous caller`).toBe(true);
-      expect(lesson).toHaveProperty('title');
-      expect(lesson).toHaveProperty('date');
+      expect(lesson.title, `lesson ${lesson.id} title`).toBeTruthy();
+      expect(lesson.date, `lesson ${lesson.id} date`).toBeTruthy();
     }
   });
 
-  test('a course with no free lesson returns an empty lesson list', async ({ publicCourseDetails }) => {
-    const detail = publicCourseDetails.withoutFreeLessons;
-    test.skip(!detail, 'every listed course publishes a free lesson right now');
+  test('locked and free lessons are sent with the same keys', async ({ publicCourseDetails }) => {
+    const detail = publicCourseDetails.withMixedLessons;
+    test.skip(!detail, 'no course mixes a free and a paid lesson right now');
+    const free = detail.lessons.find((l) => l.is_free === true);
+    const locked = detail.lessons.find((l) => l.is_free !== true);
+    expect(Object.keys(locked).sort(), 'one shape for every lesson').toEqual(Object.keys(free).sort());
+  });
+
+  test('a locked lesson shows its title but no content link', async ({ publicCourseDetails }) => {
+    const detail = publicCourseDetails.withLockedLessons;
+    test.skip(!detail, 'every lesson is a free preview right now');
+    for (const lesson of detail.lessons.filter((l) => l.is_free !== true)) {
+      expect(lesson.title, `lesson ${lesson.id} must still show its title`).toBeTruthy();
+      expect(lesson.explanation_file, `lesson ${lesson.id} file`).toBeNull();
+      expect(lesson.test_link, `lesson ${lesson.id} test`).toBeNull();
+      expect(lesson.video_link, `lesson ${lesson.id} live`).toBeNull();
+    }
+  });
+
+  test('a free lesson keeps whatever content it was given', async ({ publicCourseDetails }) => {
+    const detail = publicCourseDetails.withFreeLessons;
+    test.skip(!detail, 'no course publishes a free lesson on this environment');
+    const free = detail.lessons.filter((l) => l.is_free === true);
+    expect(free.length).toBeGreaterThan(0);
+    for (const lesson of free) {
+      expect('video_link' in lesson, `lesson ${lesson.id} keeps the content keys`).toBe(true);
+    }
+  });
+
+  test('a course with no lesson returns an empty list', async ({ publicCourseDetails }) => {
+    const detail = publicCourseDetails.withoutLessons;
+    test.skip(!detail, 'every listed course has lessons right now');
     expect(detail.lessons).toEqual([]);
     expect(detail.is_paid).toBe(false);
   });
 
-  test('free lessons of a course are the ones the lesson list shows for it', async ({ api, publicCourseDetails }) => {
-    const detail = publicCourseDetails.withFreeLessons;
-    test.skip(!detail, 'no course publishes a free lesson on this environment');
-    const res = await api.get('courses/lessons/');
-    test.skip(res.status() !== 200, 'lesson list is not public on this environment');
-    const { data: results = [] } = await res.json();
-    const listed = new Set(results.map((l) => l.id));
-    for (const lesson of detail.lessons) {
-      expect(listed.has(lesson.id), `lesson ${lesson.id} missing from the lesson list`).toBe(true);
-    }
-  });
-
-  test('a logged-in student who has not paid still only gets free lessons', async ({ studentApi, publicCourseDetails }) => {
+  test('a logged-in student who has not paid still gets no locked content', async ({ studentApi, publicCourseDetails }) => {
     const detail = publicCourseDetails.details.find((d) => d.is_paid === false);
     test.skip(!detail, 'no unpaid course to check');
     const body = (await (await studentApi.get(`courses/courses/${detail.id}/`)).json()).data;
     if (body.is_paid) return; // the student bought it in the meantime
-    const paid = (body.lessons || []).filter((l) => l.is_free !== true);
-    expect(paid.map((l) => l.id), `course ${detail.id} leaks paid lessons`).toEqual([]);
+    const leaked = (body.lessons || []).filter(
+      (l) => l.is_free !== true && (l.video_link || l.test_link || l.explanation_file)
+    );
+    expect(leaked.map((l) => l.id), `course ${detail.id} leaks locked content`).toEqual([]);
+  });
+});
+
+test.describe('the teacher card', () => {
+  test('course detail carries a teacher object or null', async ({ api, catalog }) => {
+    for (const c of catalog.courses.slice(0, 5)) {
+      const body = (await (await api.get(`courses/courses/${c.id}/`)).json()).data;
+      expect(body, `course ${c.id}`).toHaveProperty('teacher');
+      if (body.teacher === null) continue;
+      expect(Object.keys(body.teacher).sort(), `course ${c.id} teacher keys`).toEqual(['bio', 'id', 'image', 'name']);
+      expect(body.teacher.name, `course ${c.id} teacher name`).toBeTruthy();
+    }
+  });
+
+  test('the teacher card never leaks contact details', async ({ publicCourseDetails }) => {
+    const withTeacher = publicCourseDetails.details.filter((d) => d.teacher);
+    test.skip(withTeacher.length === 0, 'no course has a teacher on this environment');
+    for (const detail of withTeacher) {
+      for (const field of ['email', 'phone', 'password', 'is_active', 'is_staff']) {
+        expect(detail.teacher, `course ${detail.id} teacher.${field}`).not.toHaveProperty(field);
+      }
+    }
+  });
+
+  test('a teacher photo is served as an absolute URL', async ({ publicCourseDetails }) => {
+    const detail = publicCourseDetails.details.find((d) => d.teacher && d.teacher.image);
+    test.skip(!detail, 'no teacher has uploaded a photo yet');
+    expect(detail.teacher.image).toMatch(/^https?:\/\//);
   });
 });
 

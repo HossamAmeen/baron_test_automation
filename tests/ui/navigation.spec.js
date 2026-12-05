@@ -102,6 +102,17 @@ test.describe('landing page', () => {
     }
   });
 
+  test('does not make unbacked marketing claims', async ({ page }) => {
+    // "نتائج مضمونة" (guaranteed results) and "أفضل مدرسين" (best teachers)
+    // were removed from the copy; they must not come back.
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    const text = await page.locator('body').innerText();
+    for (const claim of ['نتائج مضمونة', 'أفضل مدرسين']) {
+      expect(text, `landing page still claims "${claim}"`).not.toContain(claim);
+    }
+  });
+
   test('images are not broken @responsive', async ({ page }) => {
     await page.goto('/');
     await page.waitForLoadState('networkidle');
