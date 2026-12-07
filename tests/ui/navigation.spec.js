@@ -27,6 +27,22 @@ test.describe('navigation', () => {
     expect(dir).toBe('rtl');
   });
 
+  test('each route has its own title, not a shared generic one (BUG-27)', async ({ page }) => {
+    const titles = new Map();
+    for (const path of ['/', '/courses', '/aboutus', '/contactus', '/login']) {
+      await page.goto(path);
+      titles.set(path, await page.title());
+    }
+    expect(new Set(titles.values()).size, `titles: ${JSON.stringify([...titles])}`).toBe(titles.size);
+  });
+
+  test('only one h1 per page', async ({ page }) => {
+    for (const path of ['/', '/courses']) {
+      await page.goto(path);
+      await expect(page.locator('h1')).toHaveCount(1);
+    }
+  });
+
   const NAV = [
     ['المواد', /\/courses$/],
     ['من نحن', /\/aboutus$/],
@@ -83,6 +99,17 @@ test.describe('landing page', () => {
     if (config.whatsapp_number) {
       const digits = String(config.whatsapp_number).replaceAll(' ', '');
       await expect(page.locator(`a[href="https://wa.me/${digits}"]`).first()).toBeAttached();
+    }
+  });
+
+  test('does not make unbacked marketing claims', async ({ page }) => {
+    // "نتائج مضمونة" (guaranteed results) and "أفضل مدرسين" (best teachers)
+    // were removed from the copy; they must not come back.
+    await page.goto('/');
+    await page.waitForLoadState('networkidle');
+    const text = await page.locator('body').innerText();
+    for (const claim of ['نتائج مضمونة', 'أفضل مدرسين']) {
+      expect(text, `landing page still claims "${claim}"`).not.toContain(claim);
     }
   });
 

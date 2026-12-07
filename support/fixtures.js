@@ -34,6 +34,31 @@ const test = base.test.extend({
     });
   },
 
+  /**
+   * Anonymous course detail payloads for the first courses in the catalog.
+   * `lessons` there is the whole outline — the API sends every lesson's
+   * title and schedule to anyone, and blanks the content links on the ones
+   * the caller may not open (anything not `is_free`, until they pay).
+   */
+  publicCourseDetails: async ({ api, catalog }, use) => {
+    const details = [];
+    for (const course of catalog.courses.slice(0, 10)) {
+      const res = await api.get(`courses/courses/${course.id}/`);
+      if (res.status() === 200) details.push((await res.json()).data);
+    }
+    const lessonsOf = (detail) => detail.lessons || [];
+    const hasFree = (detail) => lessonsOf(detail).some((l) => l.is_free === true);
+    const hasLocked = (detail) => lessonsOf(detail).some((l) => l.is_free !== true);
+    await use({
+      details,
+      withLessons: details.find((d) => lessonsOf(d).length > 0),
+      withoutLessons: details.find((d) => lessonsOf(d).length === 0),
+      withFreeLessons: details.find(hasFree),
+      withLockedLessons: details.find(hasLocked),
+      withMixedLessons: details.find((d) => hasFree(d) && hasLocked(d)),
+    });
+  },
+
   /** Collects page errors and console errors; assert on it at the end of a test. */
   consoleErrors: async ({ page }, use) => {
     const errors = [];
